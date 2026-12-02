@@ -1,0 +1,6 @@
+{
+  "meta": {
+    "title": "dsh-chat-render-opt",
+    "description": "使用原生 CSS content-visibility: auto 跳过视口外历史消息与公式块的样式和布局重算，降低长对话与密集 LaTeX 会话的滚动与缩放卡顿。"
+  }
+}
