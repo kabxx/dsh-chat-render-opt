@@ -1,6 +1,6 @@
 {
   "name": "@kabxx/dsh-chat-render-opt",
-  "version": "0.1.0",
+  "version": "0.2.0",
   "description": "Offscreen rendering containment, optional MathML layout pruning, and multi-line $$ display-math preview compatibility for DeepSeek Harness Web.",
   "license": "MIT",
   "type": "module",
