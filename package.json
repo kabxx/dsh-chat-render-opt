@@ -1,7 +1,7 @@
 {
   "name": "@kabxx/dsh-chat-render-opt",
   "version": "0.1.0",
-  "description": "Offscreen rendering containment and optional MathML layout pruning for long and math-heavy DeepSeek Harness Web chats.",
+  "description": "Offscreen rendering containment, optional MathML layout pruning, and multi-line $$ display-math preview compatibility for DeepSeek Harness Web.",
   "license": "MIT",
   "type": "module",
   "publishConfig": {
@@ -51,8 +51,7 @@
       "patch": "./cordis.patch.yml"
     },
     "client": {
-      "platform": "web",
-      "immediately": true
+      "platform": "web"
     }
   }
 }

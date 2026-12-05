@@ -186,6 +186,7 @@ export function readLiveConfig(rawConfig) {
     responseIntrinsicHeightPx: unwrapVolatile(root.responseIntrinsicHeightPx),
     blockIntrinsicHeightPx: unwrapVolatile(root.blockIntrinsicHeightPx),
     hideKatexMathml: unwrapVolatile(root.hideKatexMathml),
+    fixMarkdownDisplayMath: unwrapVolatile(root.fixMarkdownDisplayMath),
   })
 }
 
@@ -217,7 +218,7 @@ export const name = 'chat-render-opt'
 
 export const Config = typeof z?.object === 'function' ? z.object({
   enabled: z.boolean().default(DEFAULT_CONFIG.enabled)
-    .description('Enable offscreen chat rendering containment (and optional KaTeX MathML layout pruning).')
+    .description('Enable offscreen chat rendering containment, optional KaTeX MathML layout pruning, and Document Preview display-math compatibility.')
     .volatile(),
   mode: z.union([
     z.const('block-only'),
@@ -233,6 +234,9 @@ export const Config = typeof z?.object === 'function' ? z.object({
     .volatile(),
   hideKatexMathml: z.boolean().default(DEFAULT_CONFIG.hideKatexMathml)
     .description('Opt-in: hide KaTeX .katex-mathml layout boxes inside settled chat messages. Single-message TeX copy still works, but enabling this disables Ctrl+F inside formulas, drops TeX on cross-message native copy, and hides MathML from screen readers.')
+    .volatile(),
+  fixMarkdownDisplayMath: z.boolean().default(DEFAULT_CONFIG.fixMarkdownDisplayMath)
+    .description('Fix multi-line $$ display-math blocks with glued delimiters (such as $$\\begin{aligned}...\\end{aligned}$$) in right-sidebar Markdown Document Preview so trailing Markdown renders instead of being swallowed into one errored math block.')
     .volatile(),
 }) : undefined
 

@@ -1,11 +1,12 @@
 # @kabxx/dsh-chat-render-opt
 
-DeepSeek Harness（DSH）Web 的轻量聊天渲染性能优化插件，用于降低长对话与高密度 LaTeX 公式会话在滚动、侧栏开合与窗口缩放时的主线程样式和布局卡顿：
+DeepSeek Harness（DSH）Web 的轻量渲染优化与兼容增强插件，用于降低长对话与高密度 LaTeX 公式会话的滚动/缩放卡顿，并修复右侧 Markdown 文档预览中多行 `$$` 块级公式粘连导致的后半段渲染中断问题：
 
 - **视口外渲染隔离（`mode`）**：基于原生 CSS `content-visibility: auto` 与 `contain-intrinsic-size`，在支持的浏览器（Chromium / Electron）中跳过视口外已完成或已中断的回复、已展开的思考块、压缩摘要与 Markdown 块的样式、布局和绘制开销，同时保留完整 DOM 与原生 `Ctrl+F` 页内搜索
 - **自适应绘制边距与交互保护**：通过 `@supports` 特性检测在缺少 `overflow-clip-margin` 支持的浏览器（如 Safari / Firefox）自动降级跳过，避免裁切焦点环与公式边缘；自动避开流式输出中的回复、宽表格、吸顶代码块、引用块、底部操作栏及自定义代码围栏
 - **可选 KaTeX MathML 布局裁剪（`hideKatexMathml`）**：默认关闭；按需开启后隐藏聊天正文内的 `.katex-mathml` 布局盒以进一步减轻密集公式会话的重排开销，单条消息内的 TeX 源码复制仍正常保留
-- **配置热同步**：在 `cordis.patch.yml` 修改配置或断线重连后，已打开的标签页无需刷新即可即时应用新样式
+- **右侧 Markdown 预览多行 `$$` 公式修复（`fixMarkdownDisplayMath`）**：默认开启；仅在预览渲染前自动将首尾与公式内容同行的多行 `$$`（如 `$$\begin{aligned}...\end{aligned}$$`）规范化为独立成行的 `$$`，避免后半段文档渲染中断，同时跳过代码块、HTML 块与 YAML frontmatter
+- **配置热同步**：在 `cordis.patch.yml` 修改配置或断线重连后，已打开的标签页无需刷新即可即时应用新样式与文档预览修复开关
 
 ## 安装
 
@@ -22,7 +23,7 @@ npm run build
 dsh plugin --profile web add /path/to/dsh-chat-render-opt
 ```
 
-关闭或卸载插件后，所有注入样式与路由都会立即移除并恢复宿主原生渲染。
+关闭或卸载插件后，所有注入样式、预览包装层与路由都会立即移除并恢复宿主原生渲染。
 
 ## 配置
 
@@ -37,6 +38,7 @@ dsh plugin --profile web add /path/to/dsh-chat-render-opt
     blockIntrinsicHeightPx: 56
     responseIntrinsicHeightPx: 800
     hideKatexMathml: false # 默认关闭
+    fixMarkdownDisplayMath: true # 默认开启，修复右侧 Markdown 预览多行 $$ 粘连公式
 ```
 
 使用说明：
@@ -64,9 +66,10 @@ npm run pack:local
 | `src/index.js` | Host 插件入口与配置 Schema，注入首屏配置并提供无缓存配置接口 |
 | `src/config.js` | 共享常量、默认配置与边界归一化逻辑 |
 | `src/styles.js` | 纯函数 CSS 规则生成器与特性检测、布局/交互保护守卫 |
-| `src/client-entry.js` | Web 端客户端逻辑，挂载可逆样式并处理 HMR 与配置热同步 |
+| `src/markdown-math.js` | 纯函数多行 `$$` 块级公式规范化器与右侧 Markdown 预览插槽包装逻辑 |
+| `src/client-entry.js` | Web 端客户端逻辑，挂载可逆样式、文档预览包装层并处理 HMR 与配置热同步 |
 | `scripts/build-client.mjs` | 零依赖前端打包脚本，输出 `dist/client.js` |
 | `scripts/check.mjs` | 全量 JS 语法校验与 `dist/client.js` 同步性校验脚本 |
 | `cordis.patch.yml` | 插件挂载配置 |
 | `locale/` | 插件管理页中英文元信息 |
-| `test/render-opt.test.js` | 配置、CSS 守卫、Host 路由与前端打包单元测试 |
+| `test/render-opt.test.js` | 配置、CSS 守卫、多行 `$$` 规范化、文档预览插槽、Host 路由与前端打包单元测试 |

@@ -1,6 +1,6 @@
 {
   "meta": {
     "title": "dsh-chat-render-opt",
-    "description": "Use native CSS content-visibility: auto to skip offscreen style and layout work for settled chat messages and formulas, reducing scroll and resize stalls in long or math-heavy chats."
+    "description": "Skip offscreen style and layout work in long or math-heavy chats with CSS content-visibility: auto, and normalize multi-line $$ display-math blocks in right-sidebar Markdown preview."
   }
 }

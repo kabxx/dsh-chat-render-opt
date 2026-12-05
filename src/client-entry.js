@@ -1,7 +1,7 @@
 /**
  * Client-side plugin entry for `@kabxx/dsh-chat-render-opt`.
  * Compiled into `dist/client.js` by `scripts/build-client.mjs` alongside
- * `src/config.js` and `src/styles.js`.
+ * `src/config.js`, `src/styles.js`, and `src/markdown-math.js`.
  */
 
 import {
@@ -14,6 +14,14 @@ import {
   normalizeConfig,
 } from './config.js'
 import { buildRenderOptCss } from './styles.js'
+import {
+  DOCUMENT_PREVIEW_SLOT_NAME,
+  MARKDOWN_PREVIEW_KEY,
+  collectAbdicatedMarkdownEntries,
+  createMarkdownMathCompatWrapper,
+  findBestBuiltinMarkdownDelegate,
+  pickShadowPriority,
+} from './markdown-math.js'
 
 const LIVE_SYNC_DEBOUNCE_MS = 120
 
@@ -75,20 +83,41 @@ async function fetchHostConfig(signal) {
   return { ok: true, config: normalizeConfig(payload.config), ns }
 }
 
-export function apply(ctx) {
+export function apply(ctx, runtime) {
   if (typeof document === 'undefined') return
 
+  const React = runtime?.React
   let activeStyleEl
   let activeController
   let generation = 0
   let hasApplied = false
   let hasHostConfig = false
+  let pendingFallback = false
   let bootedFromGlobal = false
   let settingsNs = DEFAULT_SETTINGS_NS
+  let fixMathActive = false
+  const fixMathListeners = new Set()
+
+  function setFixMathActive(next) {
+    const value = Boolean(next)
+    if (fixMathActive === value) return
+    fixMathActive = value
+    for (const listener of [...fixMathListeners]) {
+      listener()
+    }
+  }
+
+  function applyConfig(styleEl, rawConfig) {
+    const normalized = normalizeConfig(rawConfig)
+    applyStyleElement(styleEl, normalized)
+    setFixMathActive(normalized.enabled && normalized.fixMarkdownDisplayMath)
+  }
 
   function refreshFromHost(fallbackToDefault) {
     const styleEl = activeStyleEl
     if (!styleEl || !styleEl.isConnected) return
+    const shouldFallback = Boolean(fallbackToDefault) || (!hasApplied && pendingFallback)
+    pendingFallback = !hasApplied && shouldFallback
     activeController?.abort()
     const controller = typeof AbortController === 'function' ? new AbortController() : undefined
     activeController = controller
@@ -100,19 +129,22 @@ export function apply(ctx) {
         if (result.ok) {
           hasApplied = true
           hasHostConfig = true
+          pendingFallback = false
           if (result.ns) settingsNs = result.ns
-          applyStyleElement(styleEl, result.config)
-        } else if (fallbackToDefault && !hasApplied) {
+          applyConfig(styleEl, result.config)
+        } else if (shouldFallback && !hasApplied) {
           hasApplied = true
-          applyStyleElement(styleEl, DEFAULT_CONFIG)
+          pendingFallback = false
+          applyConfig(styleEl, DEFAULT_CONFIG)
         }
       })
       .catch(() => {
         if (!styleEl.isConnected || styleEl !== activeStyleEl || reqGen !== generation) return
         if (controller?.signal?.aborted) return
-        if (fallbackToDefault && !hasApplied) {
+        if (shouldFallback && !hasApplied) {
           hasApplied = true
-          applyStyleElement(styleEl, DEFAULT_CONFIG)
+          pendingFallback = false
+          applyConfig(styleEl, DEFAULT_CONFIG)
         }
       })
   }
@@ -124,8 +156,10 @@ export function apply(ctx) {
     activeStyleEl = styleEl
     hasApplied = false
     hasHostConfig = false
+    pendingFallback = false
     bootedFromGlobal = false
     settingsNs = DEFAULT_SETTINGS_NS
+    setFixMathActive(false)
 
     const bootConfig = readBootGlobal()
     if (bootConfig !== undefined) {
@@ -133,22 +167,24 @@ export function apply(ctx) {
       hasHostConfig = true
       bootedFromGlobal = true
       settingsNs = readSettingsNs(bootConfig, DEFAULT_SETTINGS_NS)
-      applyStyleElement(styleEl, bootConfig)
+      applyConfig(styleEl, bootConfig)
       document.head.appendChild(styleEl)
     } else {
-      // Avoid flashing default CSS before Host config arrives on HMR activation
-      // (e.g., when user configured `enabled: false` or custom mode/heights).
+      // Avoid flashing default CSS or slot registration before Host config arrives
+      // on HMR activation (e.g., when user configured `enabled: false` or custom options).
       document.head.appendChild(styleEl)
       refreshFromHost(true)
     }
 
     return () => {
       generation += 1
+      pendingFallback = false
       activeController?.abort()
       activeController = undefined
       if (activeStyleEl === styleEl) {
         activeStyleEl = undefined
       }
+      setFixMathActive(false)
       styleEl.remove()
       // Clear cached boot global on teardown so a later HMR re-enable without
       // page refresh fetches fresh Host settings instead of reusing stale boot data.
@@ -162,6 +198,149 @@ export function apply(ctx) {
     }
   }, 'chat-render-opt: stylesheet')
 
+  // Passively wrap right-sidebar Markdown Document Preview when `slots` and
+  // React are available (not listed in `dsh.client.inject`, so startup is never
+  // delayed and Document Preview is never dragged into stage-1 prefetch).
+  const canWrapSlots = React
+    && typeof React.createElement === 'function'
+    && typeof React.useMemo === 'function'
+
+  if (canWrapSlots && typeof ctx.inject === 'function') {
+    ctx.inject(['slots'], (slotsCtx) => {
+      const slots = slotsCtx.slots
+      if (
+        !slots
+        || typeof slots.inject !== 'function'
+        || typeof slots.register !== 'function'
+        || typeof slots.entries !== 'function'
+      ) {
+        return
+      }
+
+      const knownAbdicated = new WeakSet()
+      const MarkdownMathCompatWrapper = createMarkdownMathCompatWrapper(
+        React,
+        slots,
+        () => fixMathActive,
+        knownAbdicated,
+      )
+
+      slotsCtx.effect(() => slots.inject(DOCUMENT_PREVIEW_SLOT_NAME, () => {
+        let unregister
+        let registeredPriority
+        let registeredLocale
+        let selfAbdicated = false
+        let disposed = false
+        let syncing = false
+        let resyncNeeded = false
+        const disposeRegistration = () => {
+          if (!unregister) return
+          const dispose = unregister
+          unregister = undefined
+          registeredPriority = undefined
+          registeredLocale = undefined
+          dispose()
+        }
+        const sync = () => {
+          if (disposed) return
+          if (syncing) {
+            resyncNeeded = true
+            return
+          }
+          syncing = true
+          try {
+            do {
+              resyncNeeded = false
+              const entries = slots.entries(DOCUMENT_PREVIEW_SLOT_NAME)
+              const liveWinners = typeof slots.entriesOfSlot === 'function'
+                ? slots.entriesOfSlot(DOCUMENT_PREVIEW_SLOT_NAME)
+                : undefined
+              const retired = collectAbdicatedMarkdownEntries(entries, liveWinners, knownAbdicated)
+              const delegate = findBestBuiltinMarkdownDelegate(entries, MarkdownMathCompatWrapper, retired)
+              const shouldRegister = !disposed && !selfAbdicated && fixMathActive && delegate !== undefined
+              if (shouldRegister) {
+                const targetPriority = delegate.options?.priority ?? 0
+                const targetLocale = delegate.locale
+                const hasLiveBetween = unregister !== undefined && entries.some((entry) => {
+                  if (entry?.options?.key !== MARKDOWN_PREVIEW_KEY) return false
+                  if (entry.component === MarkdownMathCompatWrapper) return false
+                  if (retired.has(entry)) return false
+                  const prio = entry.options?.priority ?? 0
+                  return prio > registeredPriority && prio < targetPriority
+                })
+                const isAligned = unregister !== undefined
+                  && registeredLocale === targetLocale
+                  && typeof registeredPriority === 'number'
+                  && registeredPriority > targetPriority - 1
+                  && registeredPriority < targetPriority
+                  && !hasLiveBetween
+                if (!isAligned) {
+                  const priority = pickShadowPriority(
+                    entries,
+                    targetPriority,
+                    MarkdownMathCompatWrapper,
+                    retired,
+                  )
+                  if (priority === undefined) {
+                    disposeRegistration()
+                    continue
+                  }
+                  if (unregister) {
+                    disposeRegistration()
+                  }
+                  try {
+                    const registerOptions = {
+                      name: DOCUMENT_PREVIEW_SLOT_NAME,
+                      key: MARKDOWN_PREVIEW_KEY,
+                      priority,
+                      ...(targetLocale !== undefined ? { locale: targetLocale } : {}),
+                    }
+                    unregister = slots.register(registerOptions, MarkdownMathCompatWrapper)
+                    registeredPriority = priority
+                    registeredLocale = targetLocale
+                  } catch {
+                    // Keep chat CSS optimization isolated if a host slot contract ever diverges.
+                    unregister = undefined
+                    registeredPriority = undefined
+                    registeredLocale = undefined
+                  }
+                }
+              } else {
+                disposeRegistration()
+              }
+            } while (resyncNeeded && !disposed)
+          } finally {
+            syncing = false
+          }
+        }
+
+        const unsubSlot = typeof slots.subscribe === 'function'
+          ? slots.subscribe(DOCUMENT_PREVIEW_SLOT_NAME, sync)
+          : undefined
+        const unsubError = typeof slots.onEntryError === 'function'
+          ? slots.onEntryError((key, registration, _error, info) => {
+            if (key !== DOCUMENT_PREVIEW_SLOT_NAME || !info?.abdicated || !registration) return
+            knownAbdicated.add(registration)
+            if (registration.component === MarkdownMathCompatWrapper) {
+              selfAbdicated = true
+            }
+            sync()
+          })
+          : undefined
+        fixMathListeners.add(sync)
+        sync()
+
+        return () => {
+          disposed = true
+          fixMathListeners.delete(sync)
+          if (typeof unsubError === 'function') unsubError()
+          if (typeof unsubSlot === 'function') unsubSlot()
+          disposeRegistration()
+        }
+      }), 'chat-render-opt: markdown display math compat')
+    })
+  }
+
   // Passively subscribe to Host settings updates when `remote` becomes available
   // (not listed in `dsh.client.inject`, so startup is never delayed).
   if (typeof ctx.inject === 'function') {
@@ -174,7 +353,7 @@ export function apply(ctx) {
           if (timer !== undefined) clearTimeout(timer)
           timer = setTimeout(() => {
             timer = undefined
-            refreshFromHost(false)
+            refreshFromHost(!hasApplied)
           }, LIVE_SYNC_DEBOUNCE_MS)
         }
         const onDocumentUpdated = (ns) => {

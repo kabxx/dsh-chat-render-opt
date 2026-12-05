@@ -17,6 +17,7 @@ export const DEFAULT_CONFIG = Object.freeze({
   responseIntrinsicHeightPx: 800,
   blockIntrinsicHeightPx: 56,
   hideKatexMathml: false,
+  fixMarkdownDisplayMath: true,
 })
 
 /**
@@ -65,5 +66,6 @@ export function normalizeConfig(raw) {
       1000,
     ),
     hideKatexMathml: asBoolean(input.hideKatexMathml, DEFAULT_CONFIG.hideKatexMathml),
+    fixMarkdownDisplayMath: asBoolean(input.fixMarkdownDisplayMath, DEFAULT_CONFIG.fixMarkdownDisplayMath),
   }
 }
